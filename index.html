@@ -350,11 +350,9 @@
       min-height: 28px; padding: 0 4px; min-width: 0;
       display: flex; align-items: center;
     }
-    .task-note.editing { padding: 3px 4px; }
     @media (max-width: 700px) {
       .task-item { grid-template-columns: 1fr; }
       .task-note { border-left: none; border-top: 1px dashed var(--border); padding-left: 27px; }
-      .task-note.editing { padding-left: 27px; } /* keep the note in place when it opens */
     }
     .task-item:hover {
       background: var(--surface2);
@@ -448,24 +446,59 @@
       .do-now-btn, .task-delete { opacity: 1; font-size: 14px; padding: 3px 6px; }
     }
 
-    /* Notes: one-line view showing the latest line; full textarea only while editing */
-    .note-view {
-      flex: 1; min-width: 0; cursor: text;
+    /* Action history (v5.0): the row shows the latest action, a click opens the Date | Action sheet */
+    .act-latest {
+      flex: 1; min-width: 0; cursor: pointer;
       font-size: 12px; line-height: 20px; color: var(--text);
       padding: 0 6px; border: 1px solid transparent; border-radius: 5px;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       transition: border-color 0.13s;
     }
-    .note-view:hover { border-color: var(--border-hi); }
-    .note-view.empty { color: var(--dim); font-style: italic; }
-    .note-input {
-      display: none; width: 100%;
-      background: var(--surface2); border: 1px solid rgba(92,107,192,0.55); border-radius: 5px;
-      color: var(--text); font-size: 12px; font-family: inherit; line-height: 1.45;
-      padding: 3px 6px; outline: none; resize: none; overflow: hidden;
+    .act-latest:hover { border-color: var(--border-hi); }
+    .act-latest.empty { color: var(--dim); font-style: italic; }
+    .act-date { font-weight: 700; color: var(--accent); margin-right: 7px; }
+    .act-count { font-size: 10px; color: var(--dim); padding: 0 8px 0 4px; flex-shrink: 0; }
+    .act-sheet {
+      grid-column: 1 / -1; display: none; cursor: default;
+      border-top: 1px solid var(--border); padding: 4px 10px 8px 33px;
     }
-    .task-note.editing .note-view { display: none; }
-    .task-note.editing .note-input { display: block; }
+    .task-item.log-open .act-sheet { display: block; }
+    .task-item.log-open { background: var(--surface2); }
+    .focus-box .task-item.log-open { background: var(--focus-bg); }
+    .act-row {
+      display: grid; grid-template-columns: 116px minmax(0,1fr) 24px;
+      align-items: center; min-height: 26px; font-size: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .act-row.act-head {
+      border-top: none; min-height: 20px; font-size: 9px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 1.2px; color: var(--dim);
+    }
+    .act-d { color: var(--label); cursor: pointer; white-space: nowrap; padding: 3px 0; }
+    .act-d:hover, .act-a:hover { color: var(--accent2, var(--accent)); }
+    .act-a { color: var(--text); cursor: text; padding: 3px 6px 3px 0; overflow-wrap: anywhere; line-height: 1.45; }
+    .act-tag { font-size: 10px; color: var(--dim); margin-left: 6px; font-style: italic; }
+    .act-del {
+      background: none; border: none; color: var(--dim); cursor: pointer;
+      font-size: 11px; opacity: 0; transition: opacity 0.11s; padding: 2px 4px;
+    }
+    .act-row:hover .act-del, .act-del:focus { opacity: 1; }
+    .act-del:hover { color: var(--red); }
+    .act-in {
+      background: var(--bg); border: 1px solid var(--border-hi); border-radius: 5px;
+      color: var(--text); font-size: 12px; font-family: inherit;
+      height: 24px; padding: 0 6px; outline: none; width: 100%; color-scheme: dark;
+    }
+    [data-theme="light"] .act-in { color-scheme: light; }
+    .act-in:focus { border-color: rgba(92,107,192,0.6); }
+    .act-in[type="date"] { width: 110px; padding: 0 3px; }
+    .act-row.act-add { border-top: 1px dashed var(--border-hi); padding-top: 4px; gap: 0; }
+    @media (max-width: 900px) { .act-del { opacity: 1; font-size: 13px; } }
+    @media (max-width: 700px) {
+      .act-sheet { padding-left: 12px; padding-right: 6px; }
+      .act-row { grid-template-columns: 100px minmax(0,1fr) 26px; }
+      .act-in[type="date"] { width: 96px; }
+    }
 
     /* ── DAY TOTAL ── */
     .day-total {
@@ -530,6 +563,11 @@
       pointer-events: none; white-space: nowrap;
     }
     .toast.show { opacity: 1; }
+    .toast.undo { pointer-events: auto; }
+    .toast-undo {
+      background: none; border: none; color: var(--accent2); font-weight: 700;
+      font-size: 12px; font-family: inherit; cursor: pointer; margin-left: 6px; padding: 0;
+    }
 
     .backup-btn {
       background: var(--surface); border: 1px solid var(--border); color: var(--muted);
@@ -565,7 +603,7 @@
   <div class="logo">
     <div class="logo-icon">✅</div>
     <span class="logo-text">EZY TASK</span>
-    <span class="logo-ver">v4.2</span>
+    <span class="logo-ver">v5.0</span>
   </div>
   <div class="header-divider"></div>
   <div class="profile-strip" id="profileStrip"></div>
@@ -727,6 +765,7 @@
   function loadProfileData() {
     tasks  = JSON.parse(localStorage.getItem(tasksKey())  || '{}');
     rolled = JSON.parse(localStorage.getItem(rolledKey()) || '{}');
+    if (migrateNotesToLog(tasks)) saveTasks(); // one time: old notes become dated actions
   }
 
   function saveTasks()  { localStorage.setItem(tasksKey(),JSON.stringify(tasks)); dbSave('tasks_'+activeProfile,tasks); }
@@ -792,9 +831,10 @@
         const srcKey=task.rolledFrom||lastKey;
         const existingIdx=tasks[today].findIndex(t=>t.rolledFrom===srcKey&&t.text===task.text);
         if (existingIdx===-1) {
-          tasks[today].push({...task, hours:null, rolledFrom:srcKey});
-        } else if (task.notes) {
-          tasks[today][existingIdx].notes=task.notes;
+          // copyLog: today's copy gets its own history, so editing it never changes yesterday's
+          tasks[today].push({...task, hours:null, rolledFrom:srcKey, log:copyLog(task.log)});
+        } else if (task.log && task.log.length) {
+          tasks[today][existingIdx].log=copyLog(task.log);
         }
         changed=true;
       });
@@ -882,38 +922,195 @@
   }
 
   // ────────────────────────────────────────────
-  // NOTES
+  // ACTION LOG (v5.0): each task carries task.log = [{d:'YYYY-MM-DD', a:'text', n:1?}]
+  // n marks an entry migrated from the old notes box. The old task.notes
+  // field is left in place so the v4.2 revert copy still shows it.
+  // The block below has no DOM access; ezytask-log.test.js runs it in Node.
   // ────────────────────────────────────────────
-  // Rows show only the newest update: notes are written as a running log,
-  // newest at the bottom.
-  function noteLastLine(text) {
-    const lines=(text||'').split('\n').map(l=>l.trim()).filter(Boolean);
-    return lines.length?lines[lines.length-1]:'';
+  // ACTION LOG CORE START
+  var ACT_MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function logFromNotes(notes, d){
+    return String(notes||'').split('\n').map(function(l){return l.trim();}).filter(Boolean)
+      .map(function(a){return {d:d, a:a, n:1};});
   }
-  function fillNoteView(view, text) {
-    const last=noteLastLine(text);
-    view.textContent=last||'Click to add a status…';
-    view.classList.toggle('empty',!last);
-    view.title=(text||'').trim();
+  function migrateNotesToLog(all){
+    var changed=false;
+    Object.keys(all).forEach(function(day){
+      (all[day]||[]).forEach(function(t){
+        if(Array.isArray(t.log)) return;
+        t.log=logFromNotes(t.notes, t.rolledFrom||day);
+        changed=true;
+      });
+    });
+    return changed;
   }
-  function fitNoteInput(ta){ ta.style.height='auto'; ta.style.height=(ta.scrollHeight+ta.offsetHeight-ta.clientHeight)+'px'; }
-  // Shrinking an open note moves every row below it. If that happens before the
-  // click lands, the click hits another row and is lost. Mouse: blur comes
-  // between pointerdown and pointerup, so wait for pointerup. Touch: pointerup
-  // comes before blur, and the click follows in the same task, so a 0ms timeout
-  // is enough. pointercancel (drag, scroll) also releases a waiting collapse.
-  var _pointerDown=false, _pendingCollapse=null;
-  function releaseCollapse(){
+  function sortedLog(log){
+    return (log||[]).map(function(e,i){return {e:e,i:i};})
+      .sort(function(x,y){return x.e.d<y.e.d?-1:x.e.d>y.e.d?1:x.i-y.i;})
+      .map(function(x){return x.e;});
+  }
+  function latestAction(log){
+    var s=sortedLog(log); return s.length?s[s.length-1]:null;
+  }
+  function copyLog(log){
+    return (log||[]).map(function(e){var c={d:e.d,a:e.a}; if(e.n) c.n=1; return c;});
+  }
+  function fmtActDate(d, nowYear){
+    var p=String(d).split('-'), y=+p[0];
+    return (+p[2])+' '+ACT_MONTHS[(+p[1])-1]+(y!==nowYear?' '+y:'');
+  }
+  // ACTION LOG CORE END
+
+  // Which sheets are open, and unsent text in each add line. Keyed by the task
+  // object, so both survive a redraw of the list. Session only, never saved.
+  var openLogs=new WeakSet(), logDrafts=new WeakMap();
+
+  // Redrawing a sheet while a click is in progress swaps the element under the
+  // pointer and the click is lost. Mouse: blur comes between pointerdown and
+  // pointerup, so wait for pointerup. Touch: a 0ms timeout is enough.
+  var _pointerDown=false, _pendingAfter=null;
+  function releaseAfter(){
     _pointerDown=false;
-    const fn=_pendingCollapse; _pendingCollapse=null;
+    var fn=_pendingAfter; _pendingAfter=null;
     if(fn) setTimeout(fn,0);
   }
-  document.addEventListener('pointerdown',()=>{_pointerDown=true;},true);
-  document.addEventListener('pointerup',releaseCollapse,true);
-  document.addEventListener('pointercancel',releaseCollapse,true);
+  document.addEventListener('pointerdown',function(){_pointerDown=true;},true);
+  document.addEventListener('pointerup',releaseAfter,true);
+  document.addEventListener('pointercancel',releaseAfter,true);
   function afterClick(fn){
-    if(_pendingCollapse){const old=_pendingCollapse;_pendingCollapse=null;old();}
-    if(_pointerDown) _pendingCollapse=fn; else setTimeout(fn,0);
+    if(_pendingAfter){var old=_pendingAfter;_pendingAfter=null;old();}
+    if(_pointerDown) _pendingAfter=fn; else setTimeout(fn,0);
+  }
+
+  // Right cell of a row: latest action with its date, and how many there are
+  function fillLatest(cell, task){
+    var l=latestAction(task.log), n=(task.log||[]).length;
+    cell.innerHTML='<div class="act-latest'+(l?'':' empty')+'" tabindex="0" role="button" aria-label="Show action history"></div>'+
+      (n?'<span class="act-count" title="'+n+' action'+(n>1?'s':'')+'">'+n+'</span>':'');
+    var v=cell.firstChild;
+    if(l){ v.innerHTML='<b class="act-date">'+fmtActDate(l.d,new Date().getFullYear())+'</b>'+escHtml(l.a); v.title=l.a; }
+    else v.textContent='No actions yet';
+  }
+
+  // The Date | Action sheet under a row
+  function buildSheet(sheet, cell, task){
+    if(!Array.isArray(task.log)) task.log=[];
+    var yr=new Date().getFullYear();
+    var addHadFocus=sheet.contains(document.activeElement)&&document.activeElement.classList.contains('act-add-a');
+    sheet.innerHTML='<div class="act-row act-head"><span>Date</span><span>Action</span><span></span></div>';
+
+    function saved(){ saveTasks(); fillLatest(cell,task); }
+    function rebuildLater(){
+      afterClick(function(){
+        if(!sheet.isConnected) return;
+        var a=document.activeElement;
+        if(a&&sheet.contains(a)&&a.classList.contains('act-edit')) return; // another edit just opened
+        buildSheet(sheet,cell,task);
+      });
+    }
+
+    sortedLog(task.log).forEach(function(entry){
+      var row=document.createElement('div'); row.className='act-row';
+      row.innerHTML='<span class="act-d" tabindex="0" title="Change date"></span><span class="act-a" tabindex="0" title="Click to edit"></span>'+
+        '<button class="act-del" type="button" title="Delete action" aria-label="Delete action">✕</button>';
+      var dEl=row.children[0], aEl=row.children[1];
+      dEl.textContent=fmtActDate(entry.d,yr);
+      aEl.textContent=entry.a;
+      if(entry.n){ var tag=document.createElement('span'); tag.className='act-tag'; tag.textContent='from notes'; aEl.appendChild(tag); }
+
+      // Edit the text in place; empty text deletes the action
+      function editText(){
+        var inp=document.createElement('input'); inp.className='act-in act-edit'; inp.value=entry.a;
+        aEl.replaceWith(inp); inp.focus(); inp.select();
+        var done=false;
+        inp._save=function(){
+          if(done) return; done=true;
+          var v=inp.value.trim();
+          if(!v){ var i=task.log.indexOf(entry); if(i>-1) task.log.splice(i,1); }
+          else if(v!==entry.a){ entry.a=v; delete entry.n; }
+          saved();
+        };
+        inp.addEventListener('keydown',function(e){
+          if(e.key==='Enter'){e.preventDefault();inp.blur();}
+          if(e.key==='Escape'){done=true;inp.blur();}
+        });
+        inp.addEventListener('blur',function(){
+          inp._save();
+          if(!task.log.includes(entry)){ rebuildLater(); return; }
+          aEl.textContent=entry.a;
+          if(entry.n){ var t=document.createElement('span'); t.className='act-tag'; t.textContent='from notes'; aEl.appendChild(t); }
+          if(inp.isConnected) inp.replaceWith(aEl);
+        });
+      }
+      // Change the date; the list re-sorts once the click is over
+      function editDate(){
+        var inp=document.createElement('input'); inp.type='date'; inp.className='act-in act-edit'; inp.value=entry.d;
+        dEl.replaceWith(inp); inp.focus();
+        try{ if(inp.showPicker) inp.showPicker(); }catch(e){}
+        var done=false;
+        inp._save=function(){
+          if(done) return; done=true;
+          if(/^\d{4}-\d{2}-\d{2}$/.test(inp.value)&&inp.value!==entry.d){ entry.d=inp.value; saved(); }
+        };
+        inp.addEventListener('keydown',function(e){
+          if(e.key==='Enter'){e.preventDefault();inp.blur();}
+          if(e.key==='Escape'){done=true;inp.blur();}
+        });
+        inp.addEventListener('blur',function(){
+          inp._save();
+          dEl.textContent=fmtActDate(entry.d,yr);
+          if(inp.isConnected) inp.replaceWith(dEl);
+          rebuildLater();
+        });
+      }
+      aEl.addEventListener('click',editText);
+      dEl.addEventListener('click',editDate);
+      aEl.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();editText();}});
+      dEl.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();editDate();}});
+      row.children[2].addEventListener('click',function(){
+        var i=task.log.indexOf(entry); if(i<0) return;
+        task.log.splice(i,1); saved(); buildSheet(sheet,cell,task);
+        showUndo('Action deleted',function(){
+          task.log.splice(Math.min(i,task.log.length),0,entry);
+          saveTasks(); renderTaskPanel();
+        });
+      });
+      sheet.appendChild(row);
+    });
+
+    // Add line: date prefilled with today, type and press Enter
+    var add=document.createElement('div'); add.className='act-row act-add';
+    add.innerHTML='<span><input class="act-in act-add-d" type="date" aria-label="Date"></span>'+
+      '<span><input class="act-in act-add-a" placeholder="Add an action, press Enter" aria-label="New action"></span><span></span>';
+    var addD=add.querySelector('.act-add-d'), addA=add.querySelector('.act-add-a');
+    addD.value=todayKey();
+    addA.value=logDrafts.get(task)||'';
+    addA.addEventListener('input',function(){ if(addA.value) logDrafts.set(task,addA.value); else logDrafts.delete(task); });
+    addA.addEventListener('keydown',function(e){
+      if(e.key==='Escape'){addA.blur();return;}
+      if(e.key!=='Enter') return;
+      e.preventDefault();
+      var v=addA.value.trim(); if(!v) return;
+      var d=/^\d{4}-\d{2}-\d{2}$/.test(addD.value)?addD.value:todayKey();
+      task.log.push({d:d,a:v});
+      logDrafts.delete(task); addA.value='';
+      saved(); buildSheet(sheet,cell,task);
+      sheet.querySelector('.act-add-a').focus();
+    });
+    sheet.appendChild(add);
+    if(addHadFocus) addA.focus();
+  }
+
+  // Toast with an Undo button, used when an action is deleted
+  var _toastTimer=null;
+  function showUndo(msg, fn){
+    var t=document.getElementById('toast');
+    t.innerHTML=''; t.appendChild(document.createTextNode(msg+' '));
+    var b=document.createElement('button'); b.type='button'; b.className='toast-undo'; b.textContent='Undo';
+    b.addEventListener('click',function(){ t.classList.remove('show','undo'); fn(); });
+    t.appendChild(b); t.classList.add('show','undo');
+    clearTimeout(_toastTimer);
+    _toastTimer=setTimeout(function(){t.classList.remove('show','undo');},6000);
   }
 
   // ────────────────────────────────────────────
@@ -929,9 +1126,10 @@
     document.getElementById('progressFill').style.width=(total?Math.round(doneCount/total*100):0)+'%';
 
     const list=document.getElementById('taskList');
-    // Save any note still open before the rows are rebuilt: not every browser
-    // fires blur when a focused field is removed (iPhone Safari among them)
-    list.querySelectorAll('.task-note.editing .note-input').forEach(ta=>{if(ta._save)ta._save();});
+    // Save any action still being edited before the rows are rebuilt: not every
+    // browser fires blur when a focused field is removed (iPhone Safari among them).
+    // Unsent add-line text is already kept in logDrafts.
+    list.querySelectorAll('.act-edit').forEach(inp=>{if(inp._save)inp._save();});
     list.innerHTML='';
     list.className='task-list';
 
@@ -949,7 +1147,6 @@
       const item=document.createElement('div');
       item.draggable=true; item.dataset.idx=idx;
       const hv=task.hours!==null&&task.hours!==undefined&&task.hours!=='';
-      const hasNotes=task.notes&&task.notes.trim();
       item.className='task-item'+(task.done?' done':'');
       item.innerHTML=`
         <div class="task-main">
@@ -969,10 +1166,8 @@
           <button class="do-now-btn ${task.doNow?'active':''}" title="${task.doNow?'Clear Do Now':'Mark as Do Now'}">⚡</button>
           <button class="task-delete" title="Remove">✕</button>
         </div>
-        <div class="task-note">
-          <div class="note-view" tabindex="0" role="button" aria-label="Edit status"></div>
-          <textarea class="note-input" rows="1">${hasNotes?escHtml(task.notes):''}</textarea>
-        </div>
+        <div class="task-note"></div>
+        <div class="act-sheet"></div>
       `;
 
       item.querySelector('.task-check').addEventListener('click',e=>{e.stopPropagation();toggleTask(key,idx);});
@@ -980,29 +1175,31 @@
       item.querySelector('.do-now-btn').addEventListener('click',e=>{e.stopPropagation();toggleDoNow(key,idx);});
       item.querySelector('.task-delete').addEventListener('click',e=>{e.stopPropagation();deleteTask(key,idx);});
 
-      // Status / notes cell: one line until clicked, then the full note grows in
-      // place. Saves on blur without redrawing the list.
-      const cell=item.querySelector('.task-note'), view=cell.querySelector('.note-view'), ta=cell.querySelector('.note-input');
-      fillNoteView(view, task.notes);
-      const openNote=()=>{
-        cell.classList.add('editing');
-        fitNoteInput(ta); ta.focus();
-        ta.setSelectionRange(ta.value.length, ta.value.length);
+      // Latest action on the row; a click anywhere on the row (not its controls)
+      // opens or closes the Date | Action sheet underneath
+      const cell=item.querySelector('.task-note'), sheet=item.querySelector('.act-sheet');
+      fillLatest(cell, task);
+      const openSheet=()=>{ openLogs.add(task); item.classList.add('log-open'); buildSheet(sheet,cell,task); };
+      const closeSheet=()=>{
+        sheet.querySelectorAll('.act-edit').forEach(inp=>{if(inp._save)inp._save();});
+        openLogs.delete(task); item.classList.remove('log-open'); sheet.innerHTML='';
       };
-      view.addEventListener('click',e=>{e.stopPropagation();openNote();});
-      view.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openNote();}});
-      ta._save=()=>saveNotes(key,idx,ta.value); // used by renderTaskPanel if a note is still open
-      ta.addEventListener('input',()=>fitNoteInput(ta));
-      ta.addEventListener('blur',()=>{
-        ta._save();
-        afterClick(()=>{
-          if(document.activeElement===ta) return; // clicked back into it meanwhile
-          fillNoteView(view,ta.value);cell.classList.remove('editing');
-        });
+      const toggleSheet=()=>{ if(openLogs.has(task)) closeSheet(); else openSheet(); };
+      if(openLogs.has(task)) openSheet();
+      // Clicks inside the sheet never toggle it. Stopped here because the clicked
+      // element is often swapped for an input mid-click, so a target check up on
+      // the row would no longer find it inside the sheet.
+      sheet.addEventListener('click',e=>e.stopPropagation());
+      item.addEventListener('click',e=>{
+        if(e.target.closest('.task-check,button,input,.hours-wrap,.drag-handle')) return;
+        toggleSheet();
       });
-      ta.addEventListener('keydown',e=>{if(e.key==='Escape')ta.blur();});
-      // Let text be selected in the note without starting a row drag
-      item.querySelector('.task-note').addEventListener('mousedown',()=>{item.draggable=false;});
+      cell.addEventListener('keydown',e=>{
+        if((e.key==='Enter'||e.key===' ')&&e.target.classList.contains('act-latest')){e.preventDefault();toggleSheet();}
+      });
+      // Let text be selected in the sheet without starting a row drag
+      sheet.addEventListener('mousedown',()=>{item.draggable=false;});
+      cell.addEventListener('mousedown',()=>{item.draggable=true;});
       item.querySelector('.task-main').addEventListener('mousedown',()=>{item.draggable=true;});
 
       // Inline edit on double-click
@@ -1061,7 +1258,7 @@
 
     const head=document.createElement('div');
     head.className='col-head';
-    head.innerHTML='<div>Task</div><div>Status / notes</div>';
+    head.innerHTML='<div>Task</div><div>Latest action</div>';
     list.appendChild(head);
 
     function groupLabel(text, target) {
@@ -1153,14 +1350,6 @@
   }
   function toggleDoNow(k,i){tasks[k][i].doNow=!tasks[k][i].doNow;saveTasks();renderAll();}
 
-  // No re-render here: redrawing on blur would swallow the click that caused it
-  function saveNotes(k,i,val){
-    if(!tasks[k]||!tasks[k][i]) return;
-    const v=val.trim()||null;
-    if((tasks[k][i].notes||null)===v) return;
-    tasks[k][i].notes=v;
-    saveTasks();
-  }
   function setHours(k,i,v){const p=parseFloat(v);tasks[k][i].hours=(isNaN(p)||p<0)?null:p;saveTasks();renderAll();}
   function deleteTask(k,i){if(!confirm('Delete this task?'))return;tasks[k].splice(i,1);if(!tasks[k].length)delete tasks[k];saveTasks();renderAll();}
   function handleKey(e){if(e.key==='Enter')addTask();}
@@ -1248,7 +1437,11 @@
         const hs=(t.hours!==null&&t.hours!==undefined&&t.hours!=='')?fmtHours(parseFloat(t.hours)):'';
         const rs=t.rolledFrom?` <span style="font-size:8pt;color:#7c3aed;">(↩ from ${fmtRolledDate(t.rolledFrom)})</span>`:'';
         body+=`<tr style="border-bottom:0.5pt solid #e2e8f0;"><td style="width:22pt;padding:6pt 4pt;${t.done?'color:#059669;font-weight:bold;':'color:#94a3b8;'}">${t.done?'&#10003;':'&#9675;'}</td><td style="padding:6pt 8pt;${t.done?'color:#94a3b8;text-decoration:line-through;':'color:#1e293b;'}">${t.text}${rs}</td><td style="width:60pt;padding:6pt 4pt;text-align:right;color:#d97706;font-size:9pt;">${hs}</td></tr>`;
-        if(t.notes) body+=`<tr><td></td><td colspan="2" style="padding:0 8pt 6pt 8pt;font-size:9pt;color:#64748b;font-style:italic;">${escHtml(t.notes)}</td></tr>`;
+        if(t.log&&t.log.length){
+          const yr=new Date().getFullYear();
+          const lines=sortedLog(t.log).map(e=>`<strong>${fmtActDate(e.d,yr)}:</strong> ${escHtml(e.a)}`).join('<br>');
+          body+=`<tr><td></td><td colspan="2" style="padding:0 8pt 6pt 8pt;font-size:9pt;color:#64748b;">${lines}</td></tr>`;
+        }
       });
       body+=`</table>`;
       if(totalH) body+=`<p style="font-family:Segoe UI,Arial,sans-serif;font-size:10pt;color:#d97706;font-weight:bold;text-align:right;margin:-6pt 0 18pt;">&#9201; Total: ${fmtHours(totalH)}</p>`;
@@ -1413,8 +1606,9 @@
 
   function showToast(msg,duration=3000){
     const t=document.getElementById('toast');
-    t.textContent=msg; t.classList.add('show');
-    setTimeout(()=>t.classList.remove('show'),duration);
+    t.textContent=msg; t.classList.remove('undo'); t.classList.add('show');
+    clearTimeout(_toastTimer);
+    _toastTimer=setTimeout(()=>t.classList.remove('show'),duration);
   }
 
   function idbSaveHandle(handle){
