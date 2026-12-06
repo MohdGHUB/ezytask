@@ -458,6 +458,15 @@
     .act-latest.empty { color: var(--dim); font-style: italic; }
     .act-date { font-weight: 700; color: var(--accent); margin-right: 7px; }
     .act-count { font-size: 10px; color: var(--dim); padding: 0 8px 0 4px; flex-shrink: 0; }
+    /* Latest action column hidden (v5.1, per device): one full-width line per task,
+       with a small history count and arrow in the task cell instead */
+    .act-mini { display: none; align-items: center; gap: 3px; font-size: 10px; color: var(--dim); flex-shrink: 0; align-self: center; cursor: pointer; }
+    .act-mini svg { width: 12px; height: 12px; }
+    .act-mini .chev { font-size: 9px; margin-left: 4px; }
+    .no-latest .act-mini { display: flex; }
+    .no-latest .task-item { grid-template-columns: minmax(0,1fr); }
+    .no-latest .task-note, .no-latest .col-head { display: none; }
+    #latestBtn.off { color: var(--dim); }
     .act-sheet {
       grid-column: 1 / -1; display: none; cursor: default;
       border-top: 1px solid var(--border); padding: 4px 10px 8px 33px;
@@ -603,7 +612,7 @@
   <div class="logo">
     <div class="logo-icon">✅</div>
     <span class="logo-text">EZY TASK</span>
-    <span class="logo-ver">v5.0</span>
+    <span class="logo-ver">v5.1</span>
   </div>
   <div class="header-divider"></div>
   <div class="profile-strip" id="profileStrip"></div>
@@ -646,6 +655,7 @@
           <div class="export-menu-item" onclick="exportJSON()">💾 Backup all data (JSON)</div>
         </div>
       </div>
+      <button class="hdr-btn" id="latestBtn" type="button" onclick="toggleLatest()" title="Show or hide the Latest action column on this device">Latest action: On</button>
       <label class="hdr-btn" style="cursor:pointer;" title="Restore from JSON backup">
         ⬆ Restore
         <input type="file" id="importInput" accept=".json" style="display:none" onchange="importJSON(event)" />
@@ -965,6 +975,21 @@
   // object, so both survive a redraw of the list. Session only, never saved.
   var openLogs=new WeakSet(), logDrafts=new WeakMap();
 
+  // Latest action column on or off, remembered on this device only
+  var showLatest=true;
+  try { showLatest=localStorage.getItem('ezytask_show_latest')!=='0'; } catch(e) {}
+  function toggleLatest(){
+    showLatest=!showLatest;
+    try{localStorage.setItem('ezytask_show_latest',showLatest?'1':'0');}catch(e){}
+    renderTaskPanel();
+  }
+  function updateLatestBtn(){
+    var b=document.getElementById('latestBtn'); if(!b) return;
+    b.textContent='Latest action: '+(showLatest?'On':'Off');
+    b.classList.toggle('off',!showLatest);
+    b.setAttribute('aria-pressed',showLatest?'true':'false');
+  }
+
   // Redrawing a sheet while a click is in progress swaps the element under the
   // pointer and the click is lost. Mouse: blur comes between pointerdown and
   // pointerup, so wait for pointerup. Touch: a 0ms timeout is enough.
@@ -990,6 +1015,13 @@
     var v=cell.firstChild;
     if(l){ v.innerHTML='<b class="act-date">'+fmtActDate(l.d,new Date().getFullYear())+'</b>'+escHtml(l.a); v.title=l.a; }
     else v.textContent='No actions yet';
+    // Compact count shown in the task cell when the column is hidden
+    var item=cell.parentNode, mini=item&&item.querySelector('.act-mini');
+    if(mini){
+      mini.innerHTML=(n?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>'+n:'')+
+        '<span class="chev">'+(openLogs.has(task)?'▴':'▾')+'</span>';
+      mini.title=l?fmtActDate(l.d,new Date().getFullYear())+': '+l.a:'No actions yet';
+    }
   }
 
   // The Date | Action sheet under a row
@@ -1131,7 +1163,8 @@
     // Unsent add-line text is already kept in logDrafts.
     list.querySelectorAll('.act-edit').forEach(inp=>{if(inp._save)inp._save();});
     list.innerHTML='';
-    list.className='task-list';
+    list.className='task-list'+(showLatest?'':' no-latest');
+    updateLatestBtn();
 
     if (!arr.length) {
       list.innerHTML='<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-text">No tasks yet. Add one above.</div></div>';
@@ -1157,6 +1190,7 @@
             ${task.rolledFrom?`<div class="rolled-badge">↩ ${fmtRolledDate(task.rolledFrom)}</div>`:''}
           </div>
           ${!task.rolledFrom&&task.addedTime?`<div class="task-added-time">${escHtml(task.addedTime)}</div>`:''}
+          <div class="act-mini" aria-hidden="true"></div>
           <div class="hours-wrap" title="Time spent (optional)">
             <span class="hours-icon ${hv?'has-value':''}">⏱</span>
             <input class="hours-input" type="number" min="0" max="24" step="0.25"
@@ -1179,10 +1213,10 @@
       // opens or closes the Date | Action sheet underneath
       const cell=item.querySelector('.task-note'), sheet=item.querySelector('.act-sheet');
       fillLatest(cell, task);
-      const openSheet=()=>{ openLogs.add(task); item.classList.add('log-open'); buildSheet(sheet,cell,task); };
+      const openSheet=()=>{ openLogs.add(task); item.classList.add('log-open'); buildSheet(sheet,cell,task); fillLatest(cell,task); };
       const closeSheet=()=>{
         sheet.querySelectorAll('.act-edit').forEach(inp=>{if(inp._save)inp._save();});
-        openLogs.delete(task); item.classList.remove('log-open'); sheet.innerHTML='';
+        openLogs.delete(task); item.classList.remove('log-open'); sheet.innerHTML=''; fillLatest(cell,task);
       };
       const toggleSheet=()=>{ if(openLogs.has(task)) closeSheet(); else openSheet(); };
       if(openLogs.has(task)) openSheet();
