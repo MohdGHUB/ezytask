@@ -612,7 +612,7 @@
   <div class="logo">
     <div class="logo-icon">✅</div>
     <span class="logo-text">EZY TASK</span>
-    <span class="logo-ver">v5.2</span>
+    <span class="logo-ver">v5.3</span>
   </div>
   <div class="header-divider"></div>
   <div class="profile-strip" id="profileStrip"></div>
@@ -778,7 +778,7 @@
     if (migrateNotesToLog(tasks)) saveTasks(); // one time: old notes become dated actions
   }
 
-  function saveTasks()  { localStorage.setItem(tasksKey(),JSON.stringify(tasks)); dbSave('tasks_'+activeProfile,tasks); }
+  function saveTasks()  { localStorage.setItem(tasksKey(),JSON.stringify(tasks)); if(_refreshing) _heldTasks['tasks_'+activeProfile]=true; else dbSave('tasks_'+activeProfile,tasks); }
   function saveRolled() { localStorage.setItem(rolledKey(),JSON.stringify(rolled)); dbSave('rolled_'+activeProfile,rolled); }
 
   // ────────────────────────────────────────────
@@ -826,31 +826,96 @@
   // ────────────────────────────────────────────
   // ROLLOVER
   // ────────────────────────────────────────────
+  // The block below has no DOM access; ezytask-sync.test.js runs it in Node.
+  // SYNC CORE START
   // Carries open tasks forward from the most recent past day only. That day's
   // list already holds everything still open, with any renames and deletions,
   // so older days are never read again. (Reading every past day used to bring
   // back old wordings of renamed tasks and tasks that had been deleted.)
-  function performRollover() {
-    const today=todayKey();
-    if (rolled[today]) return;
-    const lastKey=Object.keys(tasks).filter(k=>k<today&&tasks[k]&&tasks[k].length).sort().pop();
-    let changed=false;
-    if (lastKey) {
-      tasks[lastKey].filter(t=>!t.done).forEach(task=>{
-        if (!tasks[today]) tasks[today]=[];
-        const srcKey=task.rolledFrom||lastKey;
-        const existingIdx=tasks[today].findIndex(t=>t.rolledFrom===srcKey&&t.text===task.text);
-        if (existingIdx===-1) {
-          // copyLog: today's copy gets its own history, so editing it never changes yesterday's
-          tasks[today].push({...task, hours:null, rolledFrom:srcKey, log:copyLog(task.log)});
-        } else if (task.log && task.log.length) {
-          tasks[today][existingIdx].log=copyLog(task.log);
-        }
-        changed=true;
+  // marks[today] = {keys:[...]} lists the tasks already carried, so this can run
+  // any number of times: tasks that arrive late from another device are still
+  // carried, and ones deleted, renamed or finished today never come back. A
+  // plain "day done" mark (up to v5.2) lost tasks when an out of date copy of
+  // the app marked the day first.
+  function rollForward(all, marks, today){
+    var out={tasks:false,marks:false}, list=all[today]||[], mark=marks[today];
+    Object.keys(marks).forEach(function(d){
+      if(d<today&&marks[d]!==true){ marks[d]=true; out.marks=true; } // keys are only needed for today
+    });
+    // Day marked by v5.2 or older: trust it only if something was carried
+    if(mark===true&&list.some(function(t){return t.rolledFrom;})) return out;
+    var keys=(mark&&mark.keys)||[];
+    if(!mark||mark===true){ marks[today]={keys:keys}; out.marks=true; }
+    var lastKey=Object.keys(all).filter(function(k){return k<today&&all[k]&&all[k].length;}).sort().pop();
+    if(!lastKey) return out;
+    all[lastKey].forEach(function(task){
+      if(task.done) return;
+      var src=task.rolledFrom||lastKey, key=src+'|'+task.text;
+      if(keys.indexOf(key)>-1) return;
+      keys.push(key); out.marks=true;
+      if((all[today]||[]).some(function(t){return t.rolledFrom===src&&t.text===task.text;})) return;
+      if(!all[today]) all[today]=[];
+      // copyLog: today's copy gets its own history, so editing it never changes yesterday's
+      all[today].push(Object.assign({},task,{hours:null,rolledFrom:src,log:copyLog(task.log)}));
+      out.tasks=true;
+    });
+    return out;
+  }
+
+  // Deep compare that ignores key order (the cloud returns keys in its own order)
+  function sameData(a,b){
+    if(a===b) return true;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b)) return false;
+    var ka=Object.keys(a), kb=Object.keys(b);
+    return ka.length===kb.length&&ka.every(function(k){return Object.prototype.hasOwnProperty.call(b,k)&&sameData(a[k],b[k]);});
+  }
+
+  // Combines this device's list with the cloud's. base is the last list both
+  // agreed on, so a difference from it shows which side made the change.
+  // If both changed the same task, this device wins.
+  function mergeTasks(base, local, cloud){
+    function index(list){
+      var m=new Map(), seen={};
+      (list||[]).forEach(function(t){
+        var s=[t.rolledFrom||'',t.text,t.addedTime||''].join('|');
+        seen[s]=(seen[s]||0)+1; m.set(s+'#'+seen[s],t);
       });
+      return m;
     }
-    if (changed) saveTasks();
-    rolled[today]=true; saveRolled();
+    var out={}, days={};
+    [base,local,cloud].forEach(function(o){Object.keys(o||{}).forEach(function(d){days[d]=1;});});
+    Object.keys(days).sort().forEach(function(d){
+      var b=(base||{})[d]||[], l=(local||{})[d]||[], c=(cloud||{})[d]||[], res;
+      if(sameData(l,b)) res=c;
+      else if(sameData(c,b)) res=l;
+      else {
+        var B=index(b), L=index(l), C=index(c); res=[];
+        C.forEach(function(t,k){ if(!L.has(k)&&!B.has(k)) res.push(t); });  // added on the other device
+        L.forEach(function(t,k){
+          var untouched=B.has(k)&&sameData(t,B.get(k));
+          if(C.has(k)) res.push(untouched?C.get(k):t);
+          else if(!untouched) res.push(t);                                  // else deleted on the other device
+        });
+      }
+      if(res.length) out[d]=res;
+    });
+    return out;
+  }
+  // SYNC CORE END
+
+  // localOnly: the cloud has not been reached yet, so this copy may be out of
+  // date. Show the result here but do not send it; refreshFromCloud() settles it.
+  function performRollover(localOnly) {
+    const id='tasks_'+activeProfile, wasSynced=syncedTasks[id]===undefined||sameData(JSON.parse(syncedTasks[id]),tasks);
+    const r=rollForward(tasks, rolled, todayKey());
+    if (localOnly) {
+      localStorage.setItem(tasksKey(),JSON.stringify(tasks));
+      localStorage.setItem(rolledKey(),JSON.stringify(rolled));
+      if (wasSynced) syncedTasks[id]=JSON.stringify(tasks);
+    } else {
+      if (r.tasks) saveTasks();
+      if (r.marks) saveRolled();
+    }
   }
 
   // ────────────────────────────────────────────
@@ -1393,10 +1458,11 @@
   // ────────────────────────────────────────────
   function switchProfile(id){
     activeProfile=id; saveActiveProfile();
-    loadProfileData(); performRollover();
+    loadProfileData(); performRollover(true);
     selectedDate=todayKey(); weekOffset=0;
     applyProfileColor(getProfile().color);
     renderAll();
+    refreshFromCloud(); // this device's saved copy may be behind
   }
 
   // ────────────────────────────────────────────
@@ -1508,51 +1574,195 @@
     lbl.textContent=serverMode?'Synced':'Local only';
   }
 
-  async function dbSave(id,data){
-    try {
-      await fetch(`${SB_URL}/rest/v1/${SB_TABLE}`,{
-        method:'POST', headers:SB_HEADERS,
-        body:JSON.stringify({id,data})
-      });
-    } catch(e){}
+  // syncedTasks: per tasks_* row, the last content known to match the cloud (JSON text)
+  // _pendingSaves: writes on their way. _refreshing: a pull is running, so task
+  // saves are held (_heldTasks) and merged with what the cloud returns.
+  var syncedTasks={}, _pendingSaves=new Set(), _failedSaves={}, _heldTasks={}, _refreshing=false, _profileSaves=0;
+
+  function trackSave(run){
+    const p=run(); _pendingSaves.add(p);
+    return p.finally(()=>_pendingSaves.delete(p));
   }
 
-  async function dbDelete(id){
+  function dbSave(id,data){
+    if(id==='profiles') _profileSaves++;
+    const text=JSON.stringify(data), body=JSON.stringify({id,data});
+    return trackSave(async()=>{
+      try {
+        const res=await fetch(`${SB_URL}/rest/v1/${SB_TABLE}`,{method:'POST', headers:SB_HEADERS, body});
+        if(!res.ok) throw new Error(res.status);
+        delete _failedSaves[id];
+        if(id.startsWith('tasks_')) syncedTasks[id]=text;
+      } catch(e){ _failedSaves[id]=true; }
+    });
+  }
+
+  function dbDelete(id){
+    return trackSave(async()=>{
+      try {
+        await fetch(`${SB_URL}/rest/v1/${SB_TABLE}?id=eq.${encodeURIComponent(id)}`,{
+          method:'DELETE', headers:SB_HEADERS
+        });
+      } catch(e){}
+    });
+  }
+
+  async function pullCloud(ms){
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),ms);
     try {
-      await fetch(`${SB_URL}/rest/v1/${SB_TABLE}?id=eq.${encodeURIComponent(id)}`,{
-        method:'DELETE', headers:SB_HEADERS
+      const res=await fetch(`${SB_URL}/rest/v1/${SB_TABLE}?select=id,data`,{
+        headers:SB_HEADERS, signal:controller.signal, cache:'no-store'
       });
-    } catch(e){}
+      if(!res.ok) return null;
+      const map={};
+      (await res.json()).forEach(r=>{
+        map[r.id]=r.data;
+        if(typeof r.data==='string') try{ map[r.id]=JSON.parse(r.data); }catch(e){} // active_profile is plain text
+      });
+      return map;
+    } catch(e){ return null; }
+    finally { clearTimeout(timer); }
+  }
+
+  // Brings this device up to date without a reload: on profile switch, on coming
+  // back to the app, when the day changes, and after a slow or offline start.
+  async function refreshFromCloud(){
+    if(_refreshing||!activeProfile) return;
+    _refreshing=true; _lastRefresh=Date.now();
+    const P=activeProfile, profileSaves=_profileSaves, push=[];
+    try {
+      await Promise.race([Promise.all([..._pendingSaves]), new Promise(r=>setTimeout(r,8000))]);
+      const map=await pullCloud(8000);
+      serverMode=!!map; updateStatus();
+      if(map&&Object.keys(map).length) applyCloud(map, P, profileSaves, push);
+      else if(!map){
+        // Offline: still move to the new day, on this device only
+        if(newDay()){ performRollover(true); renderAll(); }
+      }
+    } catch(e){ console.error('refresh failed',e); }
+    finally {
+      _refreshing=false;
+      Object.keys(_heldTasks).forEach(id=>{ if(!push.includes(id)) push.push(id); });
+      _heldTasks={};
+      push.forEach(id=>{ const v=localStorage.getItem('ezytask_'+id); if(v) dbSave(id,JSON.parse(v)); });
+    }
+    if(activeProfile!==P) refreshFromCloud(); // switched while this was running
+  }
+
+  function applyCloud(map, P, profileSaves, push){
+    const read=id=>JSON.parse(localStorage.getItem('ezytask_'+id)||'{}');
+    const today=todayKey(), tid='tasks_'+P, rid='rolled_'+P;
+    const list=document.getElementById('taskList'), active=document.activeElement;
+    const sig=t=>[t.rolledFrom||'',t.text,t.addedTime||''].join('|');
+
+    // Profiles added, renamed or removed on another device
+    let profilesChanged=false;
+    if(_failedSaves.profiles) push.push('profiles');
+    else if(map.profiles&&profileSaves===_profileSaves&&!sameData(map.profiles,profiles)){
+      profiles=map.profiles; localStorage.setItem('ezytask_profiles',JSON.stringify(profiles)); profilesChanged=true;
+    }
+
+    const combine=id=>{
+      const local=read(id), base=syncedTasks[id]?JSON.parse(syncedTasks[id]):local;
+      if(!map[id]) return {local, cloud:{}, merged:local}; // never saved to the cloud yet
+      const cloud=JSON.parse(JSON.stringify(map[id])); migrateNotesToLog(cloud);
+      return {local, cloud:map[id], merged:JSON.parse(JSON.stringify(mergeTasks(base,local,cloud)))};
+    };
+    const settle=(id,c)=>{
+      localStorage.setItem('ezytask_'+id,JSON.stringify(c.merged));
+      if(map[id]) syncedTasks[id]=JSON.stringify(map[id]);
+      delete _heldTasks[id];
+      if(!sameData(c.merged,c.cloud)) push.push(id);
+    };
+
+    // Other profiles: storage only
+    Object.keys(map).forEach(id=>{
+      if(id===tid||id===rid) return;
+      if(id.startsWith('tasks_')) settle(id,combine(id));
+      else if(id.startsWith('rolled_')) localStorage.setItem('ezytask_'+id,JSON.stringify(map[id]));
+    });
+
+    const work=()=>{
+      const c=combine(tid), marks=JSON.parse(JSON.stringify(map[rid]||read(rid)));
+      const r=rollForward(c.merged, marks, today);
+      return {c, marks, r};
+    };
+    let w=work();
+    const redraw=!sameData(w.c.merged,w.c.local);
+    let open=[], focusSig=null;
+    if(redraw&&activeProfile===P){
+      const shown=tasks[selectedDate]||[];
+      const row=active&&list.contains(active)&&active.closest('.task-item');
+      if(row&&active.classList.contains('act-add-a')) focusSig=sig(shown[row.dataset.idx]);
+      // Finish an edit in progress first: it saves to this device and joins the merge
+      if(row&&!focusSig){
+        active.blur();
+        // A window without focus fires no blur or change event, so send them by hand
+        if(active.isConnected&&active.matches('.hours-input')) active.dispatchEvent(new Event('change'));
+        if(active.isConnected) active.dispatchEvent(new FocusEvent('blur'));
+      }
+      open=(tasks[selectedDate]||[]).filter(t=>openLogs.has(t)).map(t=>({s:sig(t),draft:logDrafts.get(t)}));
+      w=work();
+    }
+    settle(tid,w.c);
+    localStorage.setItem('ezytask_'+rid,JSON.stringify(w.marks));
+    if(w.r.marks) push.push(rid);
+    if(activeProfile!==P) return;
+
+    if(!profiles.find(p=>p.id===activeProfile)){ switchProfile(profiles[0].id); return; }
+    rolled=w.marks;
+    if(redraw){
+      tasks=w.c.merged;
+      (tasks[selectedDate]||[]).forEach(t=>{
+        const o=open.find(x=>x.s===sig(t)); if(!o) return;
+        openLogs.add(t); if(o.draft) logDrafts.set(t,o.draft);
+      });
+    }
+    if(profilesChanged) applyProfileColor(getProfile().color);
+    if(newDay()||redraw||profilesChanged) renderAll();
+    if(focusSig){
+      const i=(tasks[selectedDate]||[]).findIndex(t=>sig(t)===focusSig);
+      const el=i>-1&&list.querySelector('.task-item[data-idx="'+i+'"] .act-add-a');
+      if(el) el.focus();
+    }
+  }
+
+  // True once when the date has moved on since the app last looked; shows today
+  var _shownDay=todayKey(), _lastRefresh=0;
+  function newDay(){
+    if(_shownDay===todayKey()) return false;
+    _shownDay=todayKey(); selectedDate=_shownDay; weekOffset=0;
+    return true;
+  }
+
+  function onReturn(){
+    if(document.visibilityState==='hidden'||Date.now()-_lastRefresh<3000) return;
+    refreshFromCloud();
+  }
+  function startAutoRefresh(){
+    _lastRefresh=Date.now();
+    document.addEventListener('visibilitychange',onReturn);
+    window.addEventListener('focus',onReturn);
+    window.addEventListener('pageshow',onReturn);
+    window.addEventListener('online',onReturn);
+    setInterval(()=>{ if(_shownDay!==todayKey()) onReturn(); },60000); // left open past midnight
   }
 
   async function initDB(){
-    try {
-      const controller=new AbortController();
-      const timer=setTimeout(()=>controller.abort(),3000);
-      const res=await fetch(`${SB_URL}/rest/v1/${SB_TABLE}?select=id,data`,{
-        headers:SB_HEADERS, signal:controller.signal
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        serverMode=true;
-        const records=await res.json();
-        const map={};
-        records.forEach(r=>map[r.id]=r.data);
-
-        if (Object.keys(map).length===0) {
-          const keys=Object.keys(localStorage).filter(k=>k.startsWith('ezytask_')&&k!==BACKUP_LAST_KEY);
-          for (const k of keys) {
-            const id=k.replace('ezytask_','');
-            await dbSave(id,JSON.parse(localStorage.getItem(k)));
-          }
-        } else {
-          Object.entries(map).forEach(([id,data])=>{
-            localStorage.setItem('ezytask_'+id,typeof data==='string'?data:JSON.stringify(data));
-          });
-        }
+    const map=await pullCloud(3000);
+    serverMode=!!map;
+    if (map&&Object.keys(map).length===0) {
+      const keys=Object.keys(localStorage).filter(k=>k.startsWith('ezytask_')&&k!==BACKUP_LAST_KEY);
+      for (const k of keys) {
+        const id=k.replace('ezytask_','');
+        try { await dbSave(id,JSON.parse(localStorage.getItem(k))); } catch(e){} // plain text settings are per device
       }
-    } catch(e){
-      serverMode=false;
+    } else if (map) {
+      Object.entries(map).forEach(([id,data])=>{
+        localStorage.setItem('ezytask_'+id,typeof data==='string'?data:JSON.stringify(data));
+        if(id.startsWith('tasks_')) syncedTasks[id]=JSON.stringify(data);
+      });
     }
 
     profiles=JSON.parse(localStorage.getItem('ezytask_profiles')||'null');
@@ -1563,7 +1773,9 @@
         {id:'work',    name:'Work',     color:'#5c6bc0'},
         {id:'personal',name:'Personal', color:'#26a69a'},
       ];
-      saveProfiles();
+      // Cloud not reached: keep the starter profiles on this device only, so a slow
+      // first start never replaces the real list in the cloud
+      if(serverMode) saveProfiles(); else localStorage.setItem('ezytask_profiles',JSON.stringify(profiles));
       activeProfile='work';
       saveActiveProfile();
     }
@@ -1575,8 +1787,10 @@
     loadProfileData();
     updateStatus();
     applyProfileColor(getProfile().color);
-    performRollover();
+    performRollover(!serverMode);
     renderAll();
+    startAutoRefresh();
+    if(!serverMode) refreshFromCloud(); // slow or offline start: try again in the background
   }
 
   // ────────────────────────────────────────────
@@ -1768,6 +1982,9 @@
         applyProfileColor(getProfile().color);
         selectedDate=todayKey(); weekOffset=0;
         renderAll();
+        // Send the restored data to the cloud, or the next refresh would undo the restore
+        keys.map(k=>k.replace('ezytask_','')).filter(id=>id==='profiles'||id.startsWith('tasks_')||id.startsWith('rolled_'))
+          .forEach(id=>dbSave(id,JSON.parse(localStorage.getItem('ezytask_'+id))));
         alert('✅ Data restored successfully!');
       } catch(err){alert('Failed to read backup file. Make sure it\'s a valid EZY TASK JSON backup.');}
     };
